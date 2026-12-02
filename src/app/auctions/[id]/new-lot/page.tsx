@@ -130,12 +130,18 @@ export default function NewLotPage() {
       const sizeMB = (body.length / 1024 / 1024).toFixed(2);
       console.log(`[generate-listing] ${photos.length} photos, body ~${sizeMB} MB`);
 
+      // iOS Safari has a well-known bug where fetch() with a large string
+      // body + Content-Type: application/json throws "The string did not
+      // match the expected pattern." Wrapping the JSON string in a Blob
+      // with the explicit MIME type avoids the internal pattern check
+      // that trips on large/base64-heavy strings. No server change
+      // needed — Vercel reads the body the same way either way.
       let res: Response;
       try {
+        const bodyBlob = new Blob([body], { type: 'application/json' });
         res = await fetch('/api/generate-listing', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body,
+          body: bodyBlob,
         });
       } catch (fetchErr: any) {
         throw new Error(`[fetch ${sizeMB}MB] ${fetchErr?.message || fetchErr}`);
