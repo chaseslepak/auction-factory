@@ -107,25 +107,56 @@ export default function NewLotPage() {
     setError(null);
 
     try {
-      const res = await fetch('/api/generate-listing', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      // Step-labeled diagnostics so iOS Safari's generic "The string did
+      // not match the expected pattern." DOM exceptions tell us WHICH
+      // step broke. A naked rethrow surfaced just the message with no
+      // location.
+      let body: string;
+      try {
+        body = JSON.stringify({
           images: photos,
           condition,
           quantity,
           notes,
           auction_name: auctionName,
           auction_id: id,
-        }),
-      });
+        });
+      } catch (jsonErr: any) {
+        throw new Error(`[serialize] ${jsonErr?.message || jsonErr}`);
+      }
+      // Surface payload size — iOS Safari can reject very large fetch
+      // bodies with the opaque "pattern" error. If this reports >10 MB
+      // we know to compress the photos further.
+      const sizeMB = (body.length / 1024 / 1024).toFixed(2);
+      console.log(`[generate-listing] ${photos.length} photos, body ~${sizeMB} MB`);
 
-      if (!res.ok) {
-        const data = await res.json();
-        throw new Error(data.error || 'Failed to generate listing');
+      let res: Response;
+      try {
+        res = await fetch('/api/generate-listing', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body,
+        });
+      } catch (fetchErr: any) {
+        throw new Error(`[fetch ${sizeMB}MB] ${fetchErr?.message || fetchErr}`);
       }
 
-      const listing = await res.json();
+      if (!res.ok) {
+        let errText = '';
+        try {
+          errText = (await res.json())?.error || '';
+        } catch {
+          try { errText = await res.text(); } catch {}
+        }
+        throw new Error(`[server ${res.status}] ${errText || 'Failed to generate listing'}`);
+      }
+
+      let listing: any;
+      try {
+        listing = await res.json();
+      } catch (parseErr: any) {
+        throw new Error(`[parse-response] ${parseErr?.message || parseErr}`);
+      }
 
       // Photos go through the in-memory store — base64 dataURLs blow past the
       // browser's sessionStorage quota and throw QuotaExceededError.
